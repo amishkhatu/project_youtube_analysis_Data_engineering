@@ -1,0 +1,79 @@
+
+
+1) use kaggle csv which contents the youtube data like, views, comments etc from different countries , we need to make a pipeline that will extract the data from these region wise csv , load it into table and then we can make this data and the visualization make avaiable to BAs or data analysist
+
+
+>> make aws account
+>> set aws config
+>> now our local machine will directkly cooonet to tge aws machine
+>> now download the project 
+>> use the s3 commands to tranfer json to this location
+# To copy all JSON Reference data to same location:
+
+raw_statistics_reference_data use this to store raw_statistics_reference_data
+aws s3 cp . s3://de-youtube-analysis-amish/youtube/raw_statistics_reference_data/ --recursive --exclude "*" --include "*.json"
+
+>> use this 
+
+# make a s3 bucket raw_statistics , store the raw data
+# To copy all data files to its own location, following Hive-style patterns:
+aws s3 cp CAvideos.csv s3://de-youtube-analysis-amish/youtube/raw_statistics/region=ca/
+aws s3 cp DEvideos.csv s3://de-youtube-analysis-amish/youtube/raw_statistics/region=de/
+aws s3 cp FRvideos.csv s3://de-youtube-analysis-amish/youtube/raw_statistics/region=fr/
+
+
+>> so s3 is our data lake where we can store our all types of data , scalabe , cost-effective
+
+>> then  we will create a glue catelog 
+- so we can easily crawl through the the s3 data and build an database tables from this crawler
+- catelog staores the metadata of the data
+
+>> create crawler >> it will crawl through json data >> raw_statistics_reference_data bucket
+>> give proper IAM
+>> it will store the data  in db create it and use that 
+>> crteate crawler
+>> run 
+>> this will add a table in the db so table withn name of bucket raw_statistics_reference_data will be added
+
+
+>> go to athena and query the table 
+>> for the new table
+>> choose the athena query store s3 location
+>> preview table
+>> this will give error as some data is in json format and that gives error we need to preprocess the data
+>> when we give data from crawler to table it should be in a straight key - val format
+
+>> for this we will use aws lambda
+>> this will help to create json to apache parquet
+>> also refer the diagram data cleansing to structured data
+>> create lamdba
+>> pyhton 3.8
+>> create role for s3, glue, admin
+>>create func
+>> paste the code , this code will create parkt files ffrom json
+>> store the passwords in environment var
+>> this will get the data from raw_statistics_reference_data and tranfer the parket file to 
+youtube cleaned bucket 
+>> we will create another youtube-cleansed-version 
+>> write data operation >> append
+>> create test event , refer cli-commands for those event script
+>> we need to attach layer aws-wrnagler to run so if u attach the pandas layer as well this will work
+>> timeout error >> goto config >> increate the timeout >> 3 mins
+>>test
+>> this will run fine
+>> it will create the parqet file in our cleased bucket
+>> so we can now also find the data in the glue as lamba is insering thw data in glue as well
+>> now we ca find the de-ypoutube-cleaned db cleasend-statistics_reference_data in the db which now we can quey and get result
+>> where now we can query the data
+>> SO TILL NOW WE HAVE completed the process of taking the data from the raw bucket and putting it the cleaned bucket
+
+
+
+ 
+
+
+
+
+
+
+

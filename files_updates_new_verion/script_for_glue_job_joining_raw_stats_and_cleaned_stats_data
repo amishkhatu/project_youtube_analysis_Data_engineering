@@ -1,0 +1,112 @@
+import sys
+from awsglue.transforms import *
+from awsglue.utils import getResolvedOptions
+from pyspark.context import SparkContext
+from awsglue.context import GlueContext
+from awsglue.job import Job
+from awsgluedq.transforms import EvaluateDataQuality
+from awsglue.dynamicframe import DynamicFrame
+
+# --- Get job arguments ---
+args = getResolvedOptions(sys.argv, ['JOB_NAME'])
+sc = SparkContext()
+glueContext = GlueContext(sc)
+spark = glueContext.spark_session
+job = Job(glueContext)
+job.init(args['JOB_NAME'], args)
+
+# --- Default Data Quality Rules ---
+DEFAULT_DATA_QUALITY_RULESET = """
+Rules = [
+    ColumnCount > 0
+]
+"""
+
+# --- Predicate pushdown: filter only DE region ---
+predicate_pushdown = "region = 'de'"
+
+# --- Load reference table ---
+ref_df = glueContext.create_dynamic_frame.from_catalog(
+    database="db_youtube_cleaned",
+    table_name="cleaned_statistics_reference_data",
+    transformation_ctx="ref_df"
+)
+print("===== Reference table loaded =====")
+ref_df.show(5)
+
+# --- Load raw statistics table with pushdown filter ---
+raw_df = glueContext.create_dynamic_frame.from_catalog(
+    database="db_youtube_cleaned",
+    table_name="raw_statistics_main",
+    transformation_ctx="raw_df",
+    push_down_predicate=predicate_pushdown
+)
+print("===== Raw statistics table loaded =====")
+raw_df.show(5)
+
+print("===== Schema: Reference DF =====")
+ref_df.printSchema()
+
+print("===== Schema: Raw DF =====")
+raw_df.printSchema()
+
+# --- Join reference & raw tables ---
+join_df = Join.apply(
+    frame1=ref_df,
+    frame2=raw_df,
+    keys1=["id"],
+    keys2=["category_id"],
+    transformation_ctx="join_df"
+)
+print("===== Join completed =====")
+join_df.show(5)
+
+# --- Drop duplicate "id" column (keep category_id from raw_statistics_main) ---
+join_df = join_df.drop_fields(["id"])
+
+print("===== Schema after dropping id =====")
+join_df.printSchema()
+
+# Show a few rows for debug
+print("===== Sample rows after Join =====")
+join_df.toDF().show(10)
+
+# --- Evaluate Data Quality ---
+EvaluateDataQuality().process_rows(
+    frame=join_df,
+    ruleset=DEFAULT_DATA_QUALITY_RULESET,
+    publishing_options={
+        "dataQualityEvaluationContext": "dq_context",
+        "enableDataQualityResultsPublishing": True
+    },
+    additional_options={
+        "dataQualityResultsPublishing.strategy": "BEST_EFFORT",
+        "observations.scope": "ALL"
+    }
+)
+print("===== Data Quality evaluation done =====")
+
+# --- Write result to S3 with Glue catalog update ---
+sink = glueContext.getSink(
+    path="s3://de-youtube-analytics-bucket-amish/",
+    connection_type="s3",
+    updateBehavior="UPDATE_IN_DATABASE",
+    partitionKeys=["region", "category_id"],
+    enableUpdateCatalog=True,
+    transformation_ctx="s3_sink"
+)
+
+sink.setCatalogInfo(
+    catalogDatabase="db_youtube_analytics",
+    catalogTableName="final_analytics_tbl"
+)
+
+print("===== sink.setFormat start =====")
+# --- Glue-compatible Parquet format with default Snappy compression ---
+sink.setFormat("glueparquet")
+sink.writeFrame(join_df)
+print("===== Data written to S3 =====")
+
+# --- Commit job ---
+job.commit()
+print("===== Glue Job completed =====")
